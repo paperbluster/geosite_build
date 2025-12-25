@@ -583,39 +583,83 @@ def main():
     # 生成 geosite.dat
     print("正在生成 geosite.dat...")
     try:
-        from geosite_generator import GeoSiteGenerator
+        from geosite_generator import generate_geosite_from_data_dir
+        import zipfile
+        import shutil
         
-        # 准备 geosite 条目
-        geosite_entries = {
-            'cn': direct_domains,
-            'geolocation-!cn': proxy_domains,
-            'category-ads-all': reject_domains,
-            'china-list': DomainProcessor.extract_domains_from_dnsmasq(
-                collector.download(CHINA_DOMAINS_URL)
-            ),
-            'google-cn': DomainProcessor.extract_domains_from_dnsmasq(
-                collector.download(GOOGLE_DOMAINS_URL)
-            ),
-            'apple-cn': DomainProcessor.extract_domains_from_dnsmasq(
-                collector.download(APPLE_DOMAINS_URL)
-            ),
-            'win-spy': win_spy,
-            'win-update': win_update,
-            'win-extra': win_extra,
-        }
+        # 下载 domain-list-community 的 data 目录
+        print("正在下载 domain-list-community 数据...")
+        community_zip_url = "https://github.com/v2fly/domain-list-community/archive/refs/heads/master.zip"
+        community_zip_path = os.path.join(collector.cache_dir, "domain-list-community.zip")
         
-        generator = GeoSiteGenerator()
-        generator.generate(geosite_entries, str(output_dir / "geosite.dat"))
+        if not os.path.exists(community_zip_path):
+            print(f"正在下载: {community_zip_url}")
+            response = collector.session.get(community_zip_url, timeout=60)
+            response.raise_for_status()
+            with open(community_zip_path, 'wb') as f:
+                f.write(response.content)
+        
+        # 解压到临时目录
+        temp_data_dir = os.path.join(collector.cache_dir, "domain-list-community-data")
+        if os.path.exists(temp_data_dir):
+            shutil.rmtree(temp_data_dir)
+        os.makedirs(temp_data_dir, exist_ok=True)
+        
+        with zipfile.ZipFile(community_zip_path, 'r') as zip_ref:
+            # 只解压 data 目录
+            for member in zip_ref.namelist():
+                if member.startswith('domain-list-community-master/data/') and not member.endswith('/'):
+                    # 提取文件名（去掉路径前缀）
+                    filename = member.replace('domain-list-community-master/data/', '')
+                    if filename:
+                        file_path = os.path.join(temp_data_dir, filename)
+                        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+                        with zip_ref.open(member) as source, open(file_path, 'wb') as target:
+                            target.write(source.read())
+        
+        # 更新我们自定义的类别文件
+        print("正在更新自定义类别...")
+        (Path(temp_data_dir) / "cn").write_text('\n'.join(direct_domains), encoding='utf-8')
+        (Path(temp_data_dir) / "geolocation-!cn").write_text('\n'.join(proxy_domains), encoding='utf-8')
+        (Path(temp_data_dir) / "category-ads-all").write_text('\n'.join(reject_domains), encoding='utf-8')
+        
+        china_domains = DomainProcessor.extract_domains_from_dnsmasq(
+            collector.download(CHINA_DOMAINS_URL)
+        )
+        (Path(temp_data_dir) / "china-list").write_text('\n'.join(china_domains), encoding='utf-8')
+        
+        google_domains = DomainProcessor.extract_domains_from_dnsmasq(
+            collector.download(GOOGLE_DOMAINS_URL)
+        )
+        (Path(temp_data_dir) / "google-cn").write_text('\n'.join([f"full:{d}" for d in google_domains]), encoding='utf-8')
+        
+        apple_domains = DomainProcessor.extract_domains_from_dnsmasq(
+            collector.download(APPLE_DOMAINS_URL)
+        )
+        (Path(temp_data_dir) / "apple-cn").write_text('\n'.join([f"full:{d}" for d in apple_domains]), encoding='utf-8')
+        
+        (Path(temp_data_dir) / "win-spy").write_text('\n'.join(win_spy), encoding='utf-8')
+        (Path(temp_data_dir) / "win-update").write_text('\n'.join(win_update), encoding='utf-8')
+        (Path(temp_data_dir) / "win-extra").write_text('\n'.join(win_extra), encoding='utf-8')
+        
+        # 从整个 data 目录生成 geosite.dat（包含所有类别，如 category-public-tracker）
+        print("正在从 data 目录生成 geosite.dat...")
+        generate_geosite_from_data_dir(temp_data_dir, str(output_dir / "geosite.dat"))
         
         # 生成校验文件
         geosite_sha256 = generate_sha256sum(str(output_dir / "geosite.dat"))
         (output_dir / "geosite.dat.sha256sum").write_text(
             f"{geosite_sha256}  geosite.dat\n", encoding='utf-8'
         )
+        print(f"✅ geosite.dat 生成完成")
         print(f"geosite.dat SHA256: {geosite_sha256}")
     except ImportError as e:
         print(f"警告: 无法导入 geosite_generator: {e}")
         print("跳过 geosite.dat 生成")
+    except Exception as e:
+        print(f"❌ 生成 geosite.dat 失败: {e}")
+        print("提示: 如果格式不正确，可以下载官方文件:")
+        print("https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat")
     
     # 生成校验文件
     print("正在生成校验文件...")
