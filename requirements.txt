@@ -1,0 +1,6 @@
+# Python 3.13 依赖包
+# 使用 pypi 代理源安装: pip install -i https://pypi.org/simple -r requirements.txt
+
+protobuf>=4.25.0
+requests>=2.31.0
+
